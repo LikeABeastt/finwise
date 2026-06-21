@@ -1,0 +1,105 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ── Helper functions ──────────────────────────────────────────────────
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return request.auth.uid == uid;
+    }
+
+    function isValidAmount(amount) {
+      return amount is number && amount >= 0 && amount <= 999999999;
+    }
+
+    function isValidString(s, maxLen) {
+      return s is string && s.size() <= maxLen;
+    }
+
+    // ── Users ─────────────────────────────────────────────────────────────
+    match /users/{uid} {
+      allow read: if isAuthenticated() && isOwner(uid);
+      allow create: if isAuthenticated() && isOwner(uid)
+        && request.resource.data.keys().hasAll(['uid', 'email', 'name'])
+        && isValidString(request.resource.data.name, 100)
+        && isValidString(request.resource.data.email, 200);
+      allow update: if isAuthenticated() && isOwner(uid)
+        && (!request.resource.data.keys().hasAny(['uid', 'email']))
+        || (request.resource.data.uid == uid && request.resource.data.email == resource.data.email);
+      allow delete: if false; // Use Firebase Auth delete instead
+    }
+
+    // ── Transactions ──────────────────────────────────────────────────────
+    match /transactions/{txnId} {
+      allow read: if isAuthenticated() && resource.data.uid == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.uid == request.auth.uid
+        && isValidAmount(request.resource.data.amount)
+        && request.resource.data.type in ['expense', 'income']
+        && isValidString(request.resource.data.category, 50)
+        && request.resource.data.keys().hasAll(['uid', 'type', 'amount', 'category', 'date']);
+      allow update: if isAuthenticated() && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && isValidAmount(request.resource.data.amount);
+      allow delete: if isAuthenticated() && resource.data.uid == request.auth.uid;
+    }
+
+    // ── Budgets ───────────────────────────────────────────────────────────
+    match /budgets/{budgetId} {
+      allow read: if isAuthenticated() && resource.data.uid == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.uid == request.auth.uid
+        && isValidAmount(request.resource.data.limit)
+        && isValidString(request.resource.data.name, 100)
+        && request.resource.data.period in ['weekly', 'monthly', 'yearly'];
+      allow update: if isAuthenticated() && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid;
+      allow delete: if isAuthenticated() && resource.data.uid == request.auth.uid;
+    }
+
+    // ── Goals ─────────────────────────────────────────────────────────────
+    match /goals/{goalId} {
+      allow read: if isAuthenticated() && resource.data.uid == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.uid == request.auth.uid
+        && isValidAmount(request.resource.data.targetAmount)
+        && isValidString(request.resource.data.name, 100);
+      allow update: if isAuthenticated() && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && isValidAmount(request.resource.data.currentAmount)
+        && request.resource.data.currentAmount >= 0;
+      allow delete: if isAuthenticated() && resource.data.uid == request.auth.uid;
+    }
+
+    // ── Notifications ─────────────────────────────────────────────────────
+    match /notifications/{notifId} {
+      allow read: if isAuthenticated() && resource.data.uid == request.auth.uid;
+      allow create: if isAuthenticated() && request.resource.data.uid == request.auth.uid;
+      allow update: if isAuthenticated() && resource.data.uid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']);
+      allow delete: if isAuthenticated() && resource.data.uid == request.auth.uid;
+    }
+
+    // ── Settings ──────────────────────────────────────────────────────────
+    match /settings/{uid} {
+      allow read, write: if isAuthenticated() && isOwner(uid);
+    }
+
+    // ── Reports ───────────────────────────────────────────────────────────
+    match /reports/{reportId} {
+      allow read: if isAuthenticated() && resource.data.uid == request.auth.uid;
+      allow create: if isAuthenticated() && request.resource.data.uid == request.auth.uid;
+      allow delete: if isAuthenticated() && resource.data.uid == request.auth.uid;
+      allow update: if false;
+    }
+
+    // Block all other access
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
